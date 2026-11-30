@@ -139,12 +139,24 @@ EOF
 
   cat > "$bin_dir/ifconfig" <<'EOF'
 #!/bin/bash
+if [[ -n "${TEST_LOG_DIR:-}" ]]; then
+  printf '%s\n' "$*" >> "$TEST_LOG_DIR/ifconfig.calls"
+fi
+
 if [[ "${1:-}" == "-l" ]]; then
   printf '%s\n' "${IFCONFIG_LIST:-lo0}"
   exit 0
 fi
 
 fixture="${IFCONFIG_FIXTURES_DIR}/${1:-missing}"
+
+# Support the idempotent MTU clamp: rewrite the fixture so a follow-up read
+# reflects the new value, exactly as the live interface would.
+if [[ "${2:-}" == "mtu" && -n "${3:-}" && -f "$fixture" ]]; then
+  /usr/bin/sed -i '' -E "s/ mtu [0-9]+/ mtu ${3}/" "$fixture"
+  exit 0
+fi
+
 if [[ -f "$fixture" ]]; then
   cat "$fixture"
   exit 0
@@ -480,6 +492,7 @@ new_workspace() {
   : > "$workspace/logs/launchctl.loaded"
   : > "$workspace/logs/dscacheutil.calls"
   : > "$workspace/logs/killall.calls"
+  : > "$workspace/logs/ifconfig.calls"
   : > "$workspace/hosts"
   printf '#!/bin/bash\nexit 0\n' > "$workspace/source-tailscaled"
   chmod +x "$workspace/source-tailscaled"
@@ -2093,6 +2106,72 @@ EOF
   pass "refresh refuses to attach the exception when Mullvad protection is inconsistent"
 }
 
+test_install_enforces_mtu_1200_idempotently() {
+  local workspace
+  workspace="$(new_workspace install-mtu)"
+
+  cat > "$workspace/pf.conf" <<'EOF'
+set skip on lo0
+EOF
+  cat > "$workspace/ifconfig/utun7" <<'EOF'
+utun7: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280
+	inet 100.82.1.2 --> 100.82.1.2 netmask 0xffffffff
+EOF
+
+  IFCONFIG_LIST="lo0 utun7" run_install_env "$workspace" >/dev/null
+
+  assert_file_contains "$workspace/logs/ifconfig.calls" "utun7 mtu 1200"
+  assert_file_contains "$workspace/ifconfig/utun7" "mtu 1200"
+
+  # The second run must observe 1200 and leave the interface untouched.
+  : > "$workspace/logs/ifconfig.calls"
+  IFCONFIG_LIST="lo0 utun7" run_install_env "$workspace" >/dev/null
+  assert_file_not_contains "$workspace/logs/ifconfig.calls" "utun7 mtu 1200"
+
+  pass "install enforces MTU 1200 on the Tailscale interface idempotently"
+}
+
+test_refresh_reenforces_mtu_1200_when_anchor_unchanged() {
+  local workspace
+  workspace="$(new_workspace refresh-mtu)"
+
+  cat > "$workspace/pf.anchors/tailscale" <<'EOF'
+pass out quick on utun7 inet from any to 100.64.0.0/10 no state
+pass in quick on utun7 inet from 100.64.0.0/10 to any no state
+pass out quick on utun7 inet6 from any to fd7a:115c:a1e0::/48 no state
+pass in quick on utun7 inet6 from fd7a:115c:a1e0::/48 to any no state
+EOF
+
+  # macOS reset the MTU after sleep/wake without changing the utun number, so
+  # the anchor already targets the interface and the watcher would otherwise
+  # no-op before ever re-clamping the MTU.
+  cat > "$workspace/ifconfig/utun7" <<'EOF'
+utun7: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280
+	inet 100.82.1.2 --> 100.82.1.2 netmask 0xffffffff
+EOF
+
+  IFCONFIG_LIST="lo0 utun7" \
+  PFCTL_ANCHOR_RULES="pass out quick on utun7 inet from any to 100.64.0.0/10 no state
+pass in quick on utun7 inet from 100.64.0.0/10 to any no state
+pass out quick on utun7 inet6 from any to fd7a:115c:a1e0::/48 no state
+pass in quick on utun7 inet6 from fd7a:115c:a1e0::/48 to any no state" \
+  run_refresh_env "$workspace" >/dev/null
+
+  assert_file_contains "$workspace/logs/ifconfig.calls" "utun7 mtu 1200"
+  assert_file_contains "$workspace/ifconfig/utun7" "mtu 1200"
+
+  : > "$workspace/logs/ifconfig.calls"
+  IFCONFIG_LIST="lo0 utun7" \
+  PFCTL_ANCHOR_RULES="pass out quick on utun7 inet from any to 100.64.0.0/10 no state
+pass in quick on utun7 inet from 100.64.0.0/10 to any no state
+pass out quick on utun7 inet6 from any to fd7a:115c:a1e0::/48 no state
+pass in quick on utun7 inet6 from fd7a:115c:a1e0::/48 to any no state" \
+  run_refresh_env "$workspace" >/dev/null
+  assert_file_not_contains "$workspace/logs/ifconfig.calls" "utun7 mtu 1200"
+
+  pass "refresh re-applies MTU 1200 even when the anchor already targets the interface"
+}
+
 test_install_detects_interface_and_writes_anchor
 test_install_repairs_partial_anchor_block
 test_install_repairs_missing_anchor_detached_call_and_optimizer_order
@@ -2150,6 +2229,8 @@ test_refresh_rolls_back_missing_anchor_after_postcheck_failure
 test_refresh_reattaches_when_runtime_anchor_empty
 test_refresh_fails_when_runtime_reload_fails
 test_refresh_refuses_when_mullvad_protection_is_missing
+test_install_enforces_mtu_1200_idempotently
+test_refresh_reenforces_mtu_1200_when_anchor_unchanged
 
 echo ""
 echo "All tests passed ($PASS_COUNT checks)."

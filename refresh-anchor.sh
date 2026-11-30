@@ -79,6 +79,11 @@ else
   exit 0
 fi
 
+# Re-apply the MTU clamp on every watcher tick. macOS can reset the utun to its
+# default MTU on sleep/wake or reconnect without changing the device number, so
+# this must run even when the anchor already targets the correct interface.
+enforce_tailscale_mtu "$interface"
+
 installed_interface=""
 if [[ -f "$ANCHOR_FILE" ]]; then
   anchor_file_managed_by_repo "$ANCHOR_FILE" || die "$ANCHOR_FILE exists but is not a recognized repo-managed anchor. Refusing to overwrite it."
