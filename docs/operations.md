@@ -11,11 +11,12 @@ described in the [quick start](../README.md#install). Beyond what the README
 covers, `install.sh` performs these steps in order:
 
 1. detects the `utun` interface carrying Tailscale's own address;
-2. renders and validates the four interface-scoped PF rules;
-3. installs the exact managed block in `/etc/pf.conf`;
-4. reloads PF through the Mullvad-preserving transaction when needed;
-5. verifies the live rules and anchor order; and
-6. installs or updates the automatic PF watcher.
+2. clamps that interface to MTU 1200 to avoid the double-encapsulation black hole;
+3. renders and validates the four interface-scoped PF rules;
+4. installs the exact managed block in `/etc/pf.conf`;
+5. reloads PF through the Mullvad-preserving transaction when needed;
+6. verifies the live rules and anchor order; and
+7. installs or updates the automatic PF watcher.
 
 `uninstall.sh` removes the watcher, the managed `/etc/pf.conf` block, and the
 installed Tailscale anchor. It does not remove separately installed optional
@@ -43,7 +44,8 @@ Do not make that a permanent assumption. The `utun` number can change, and the w
 
 - checks about every two minutes;
 - also runs when macOS rewrites resolver files;
-- updates the anchor if Tailscale moved to another `utun`; and
+- updates the anchor if Tailscale moved to another `utun`;
+- re-applies MTU 1200 if macOS reset the interface on sleep/wake or reconnect; and
 - restores the main-ruleset call if another PF reload detached it.
 
 It is a periodic launchd job, not a continuously running process. `state = not running` is normal between successful runs when the job is loaded and its last exit code is `0`.

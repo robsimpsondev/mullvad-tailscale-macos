@@ -63,6 +63,20 @@ sudo pfctl -s info
 
 macOS may also print `No ALTQ support in kernel`; that message is unrelated to this policy.
 
+## Large Transfers or SSH Stall While Small Pings Work
+
+Small `ping`s and the first TCP handshake can succeed while SSH key exchange or large transfers hang. When Tailscale establishes a direct path over IPv6 through Mullvad's WireGuard tunnel, the Tailscale WireGuard/UDP/IPv6 headers are wrapped inside Mullvad's tunnel, shrinking the usable path MTU below Tailscale's macOS default. WireGuard sets the Don't Fragment bit, so full-sized segments are dropped silently instead of being fragmented.
+
+The installer and watcher clamp Tailscale's `utun` to MTU 1200 to keep TCP MSS negotiation under that double-encapsulated ceiling. macOS resets the MTU on sleep/wake and reconnect without changing the device number, so the watcher re-applies it on every poll. Confirm the current value and re-apply it manually if needed:
+
+```bash
+TS_IF=$(ifconfig | awk '/^utun/{iface=$1} /inet 100\./{print iface; exit}' | tr -d ':')
+ifconfig "$TS_IF" | grep mtu
+sudo ifconfig "$TS_IF" mtu 1200
+```
+
+If large transfers still stall, the MTU is only one possible cause; check the [PF anchor state](#the-anchor-is-missing-detached-or-ordered-after-mullvad) and direct-path checks before lowering it further.
+
 ## The Watcher Says `state = not running`
 
 That can be healthy. The watcher is launched periodically, performs one refresh, and exits. It is not meant to stay running.

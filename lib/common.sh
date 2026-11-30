@@ -240,6 +240,26 @@ detect_tailscale_interface() {
   echo "$detected_interface"
 }
 
+# macOS resets a utun's MTU to Tailscale's default on sleep/wake and reconnect
+# without changing the device number. When Tailscale runs directly over IPv6
+# through Mullvad's WireGuard tunnel, the double encapsulation can push the
+# usable path MTU below that default, so full-sized TCP segments are dropped
+# even though small pings and the initial SSH handshake succeed. Clamping the
+# interface to 1200 keeps TCP MSS negotiation under the double-encapsulated
+# ceiling. Idempotent: the interface is only touched when the MTU differs, so
+# the periodic watcher does not churn the interface on every poll.
+enforce_tailscale_mtu() {
+  local interface="$1"
+  local current_mtu
+
+  [[ "$interface" =~ ^utun[0-9]+$ ]] || return 0
+
+  current_mtu="$(ifconfig "$interface" 2>/dev/null | awk '/mtu/ {print $NF}' || true)"
+  if [[ -n "$current_mtu" && "$current_mtu" != "1200" ]]; then
+    ifconfig "$interface" mtu 1200 || report_error "Unable to set MTU 1200 on $interface."
+  fi
+}
+
 anchor_interface_from_file() {
   local file="$1"
 

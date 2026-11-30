@@ -52,6 +52,7 @@ else
   fi
   die "Unable to detect Tailscale's utun interface. Start Tailscale first or rerun with --interface utunX."
 fi
+enforce_tailscale_mtu "$interface"
 tmp_anchor="$(make_temp_file tailscale-anchor)"
 tmp_pf_conf="$(make_temp_file pf-conf)"
 old_anchor="$(make_temp_file old-tailscale-anchor)"

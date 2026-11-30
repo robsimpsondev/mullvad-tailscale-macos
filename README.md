@@ -10,6 +10,8 @@ Mullvad can block Tailscale traffic on macOS. This repo installs a narrow PF exc
 
 The default installer also adds a watcher that repairs the interface binding after network or service changes. It does not disable Mullvad's kill switch or allow general traffic around the VPN.
 
+It also clamps Tailscale's `utun` to MTU 1200. When Tailscale's direct path runs over IPv6 through Mullvad's WireGuard tunnel, the double encapsulation can push the usable path MTU below Tailscale's default, which silently drops full-sized TCP segments (for example SSH key exchange) while small pings still succeed. macOS resets the MTU on sleep/wake and reconnect, so the watcher re-applies it on every poll.
+
 Use this repo when you want:
 
 - the normal Mullvad macOS app with lockdown mode enabled;
@@ -77,6 +79,7 @@ Start with `sudo bash verify.sh`, then use the matching guide:
 | Installer reports multiple active Tailscale backends | Keep either the CLI daemon or macOS app extension; see [multiple Tailscale backends](docs/troubleshooting.md#multiple-tailscale-backends-are-active) |
 | Tailscale interface cannot be detected | Start Tailscale, then rerun `sudo bash install.sh` |
 | PF anchor is missing, detached, or in the wrong order | Rerun `sudo bash install.sh` |
+| Small pings work but SSH or large transfers stall | The watcher clamps the interface to MTU 1200; see [double-tunnel MTU](docs/troubleshooting.md#large-transfers-or-ssh-stall-while-small-pings-work) |
 | Watcher shows `state = not running` | Check whether it is loaded and last exited with code `0`; it is a periodic job, not a continuously running daemon |
 | `tailscale ping` works but apps cannot resolve `*.ts.net` | Follow the [DNS troubleshooting guide](docs/troubleshooting.md#magicdns-works-directly-but-macos-apps-fail) |
 | A peer is reachable only through DERP | Follow the [direct-connection checks](docs/troubleshooting.md#the-peer-is-reachable-but-uses-derp) |
